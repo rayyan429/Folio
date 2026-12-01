@@ -15,7 +15,6 @@ from the same files, and deleted after an hour. Nothing on the user's own disk
 is moved: they download a sorted copy.
 
 Run it:  python app.py    then open http://127.0.0.1:5000
-Online it runs under gunicorn instead (see Dockerfile).
 """
 import io
 import re
@@ -146,4 +145,4 @@ if not has_api_key():
 threading.Thread(target=lambda: __import__("folio.embeddings"), daemon=True).start()
 
 if __name__ == "__main__":
-    app.run(debug=True)  # local only; online, gunicorn serves the app with debug off
+    app.run(debug=True)

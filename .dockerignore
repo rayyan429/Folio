@@ -1,6 +1,0 @@
-.git
-.venv
-.env
-data
-tests/cases
-**/__pycache__
