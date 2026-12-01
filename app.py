@@ -11,14 +11,17 @@ request with a spinner, the page polls /api/status every second and shows each
 file being read, then the grouping, then the real folders.
 
 Uploads are kept in data/uploads/<job id>/ so /api/approve can build the ZIP
-from the same files. Nothing on the user's own disk is moved: they download a
-sorted copy.
+from the same files, and deleted after an hour. Nothing on the user's own disk
+is moved: they download a sorted copy.
 
 Run it:  python app.py    then open http://127.0.0.1:5000
+Online it runs under gunicorn instead (see Dockerfile).
 """
 import io
 import re
+import shutil
 import threading
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -33,7 +36,9 @@ UPLOAD_ROOT = Path("data/uploads")
 JOB_ID = re.compile(r"^[0-9a-f]{32}$") # job ids are uuid4().hex, anything else is rejected
 
 app = Flask(__name__, static_folder="web", static_url_path="")
-app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024 # 300 MB per upload
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024  # 100 MB per upload
+MAX_FILES = 30                 # per upload, so one person can't use up the Gemini quota
+KEEP_UPLOADS_FOR = 60 * 60     # seconds
 
 jobs = {}                     # job id -> progress and result, read by /api/status
 jobs_lock = threading.Lock()  # the sorting thread writes while requests read
@@ -59,6 +64,14 @@ def run_job(job_id : str, saved : list): # runs in a background thread, updating
         with jobs_lock:
             jobs[job_id].update(stage="error", error=f"Sorting failed ({type(e).__name__}). Try again.")
 
+def delete_old_uploads():
+    cutoff = time.time() - KEEP_UPLOADS_FOR
+    for job_dir in UPLOAD_ROOT.glob("*"):
+        if job_dir.is_dir() and job_dir.stat().st_mtime < cutoff:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            with jobs_lock:
+                jobs.pop(job_dir.name, None)
+
 @app.get("/")
 def index():
     return app.send_static_file("index.html")
@@ -68,6 +81,9 @@ def api_analyze():
     uploads = request.files.getlist("files")
     if not uploads:
         return jsonify(error="No files were uploaded."), 400
+    if len(uploads) > MAX_FILES:
+        return jsonify(error=f"Please upload at most {MAX_FILES} files at a time."), 400
+    delete_old_uploads()
 
     job_id = uuid.uuid4().hex
     job_dir = UPLOAD_ROOT / job_id
@@ -122,10 +138,12 @@ def api_approve():
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="folio-sorted.zip")
 
+if not has_api_key():
+    print("No Gemini API key found. Folio will still sort by text, but it will skip figures\n"
+          "and use placeholder folder names. See Setup in README.md.")
+
+# Load the embedding model now, in the background, so the first sort doesn't wait for it.
+threading.Thread(target=lambda: __import__("folio.embeddings"), daemon=True).start()
+
 if __name__ == "__main__":
-    if not has_api_key():
-        print("No Gemini API key found. Folio will still sort by text, but it will skip figures\n"
-              "and use placeholder folder names. See Setup in README.md.")
-    # Load the embedding model now, in the background, so the first sort doesn't wait for it.
-    threading.Thread(target=lambda: __import__("folio.embeddings"), daemon=True).start()
-    app.run(debug=True)
+    app.run(debug=True)  # local only; online, gunicorn serves the app with debug off

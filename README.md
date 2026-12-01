@@ -66,7 +66,7 @@ On the CSCE 289 sample decks in `data/sample`: "Autonomous Agent Workflows" (cla
 
 ## Is it a website or an app?
 
-It's a web app that runs on your own computer. `python app.py` starts a small Python server, and the site opens in your browser at `localhost:5000`. It isn't hosted online yet; see [Deployment](#deployment).
+It's a web app: a Python server that does the sorting, plus a web page you use in your browser. You can run it on your own computer (`python app.py`, then open `localhost:5000`) or use the hosted copy on Hugging Face (see [Deployment](#deployment)).
 
 ## Setup
 
@@ -153,12 +153,23 @@ What could make it faster:
 - **Shared templates.** Decks from one course share title slides and boilerplate, which can pull unrelated lectures together. Common boilerplate words are filtered from keywords but not from embeddings.
 - **Gemini limits.** On the free tier a big upload can hit the per-minute quota, and Folio pauses and retries. Without a key, figures are skipped and folders get placeholder names.
 - **Privacy.** Figures and slide titles are sent to Google's Gemini API. Text embedding runs locally.
-- **Not built for many users.** Uploads stay in `data/uploads/` until deleted, jobs are kept in memory, and the server runs in Flask's debug mode. All three need changing before it goes online.
+- **Not built for many users.** Jobs are kept in one server process's memory, and everyone shares one Gemini quota, so a few people sorting at once will slow each other down. A restart loses in-progress jobs.
 - **Scale.** Tested on up to about 10 files at a time. Hundreds of files would make the single naming request very long.
 
 ## Deployment
 
-GitHub Pages can only host static files (HTML, CSS, JavaScript). Folio needs a Python server for PyMuPDF, the embedding model and the Gemini key, so it can't run on Pages alone. The plan is to host the server on Hugging Face Spaces (free, runs Python in Docker, keeps the key as a secret). The page can live there too, or on GitHub Pages pointing at it.
+Folio runs on [Hugging Face Spaces](https://huggingface.co/spaces), which is free, builds the `Dockerfile`, and keeps the Gemini key as a secret. GitHub Pages wasn't an option: it only hosts static files, and Folio needs a Python server for PyMuPDF, the embedding model, and the key.
+
+To deploy or update it:
+
+```bash
+hf auth login                              # once: paste a Hugging Face token with write access
+python deploy.py <hf-username>/folio --set-key
+```
+
+`deploy.py` uploads the committed files (never `data/`, `.env` or test PDFs), creates the Space the first time, and stores `GEMINI_API_KEY` as a secret. The site builds in about 5 minutes at `https://<hf-username>-folio.hf.space`.
+
+Online, Folio runs under gunicorn with debug mode off, accepts at most 30 files per upload, and deletes uploads after an hour.
 
 ## Test cases
 
