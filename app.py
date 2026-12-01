@@ -10,9 +10,9 @@ Why a background job: sorting new decks can take a minute. Instead of one long
 request with a spinner, the page polls /api/status every second and shows each
 file being read, then the grouping, then the real folders.
 
-Uploads are kept in data/uploads/<job id>/ (data/ is gitignored) so that
-/api/approve can build the ZIP from the same files the user uploaded.
-Nothing on the user's own disk is moved: they download a sorted copy.
+Uploads are kept in data/uploads/<job id>/ so /api/approve can build the ZIP
+from the same files. Nothing on the user's own disk is moved: they download a
+sorted copy.
 
 Run it:  python app.py    then open http://127.0.0.1:5000
 """
@@ -27,6 +27,7 @@ from flask import Flask, jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
 from folio.pipeline import analyze
+from folio.vision import has_api_key
 
 UPLOAD_ROOT = Path("data/uploads")
 JOB_ID = re.compile(r"^[0-9a-f]{32}$") # job ids are uuid4().hex, anything else is rejected
@@ -34,8 +35,8 @@ JOB_ID = re.compile(r"^[0-9a-f]{32}$") # job ids are uuid4().hex, anything else 
 app = Flask(__name__, static_folder="web", static_url_path="")
 app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024 # 300 MB per upload
 
-jobs = {}                  # job id -> progress and result, read by /api/status
-jobs_lock = threading.Lock() # the sorting thread writes while requests read
+jobs = {}                     # job id -> progress and result, read by /api/status
+jobs_lock = threading.Lock()  # the sorting thread writes while requests read
 
 def safe_folder_name(name : str) -> str: # folder names come from the user's browser, so clean them before using them as paths
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", str(name)).strip(" .")
@@ -122,4 +123,9 @@ def api_approve():
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="folio-sorted.zip")
 
 if __name__ == "__main__":
+    if not has_api_key():
+        print("No Gemini API key found. Folio will still sort by text, but it will skip figures\n"
+              "and use placeholder folder names. See Setup in README.md.")
+    # Load the embedding model now, in the background, so the first sort doesn't wait for it.
+    threading.Thread(target=lambda: __import__("folio.embeddings"), daemon=True).start()
     app.run(debug=True)

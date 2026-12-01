@@ -2,6 +2,6 @@ pymupdf
 google-genai
 flask
 sentence-transformers
-numpy
 scikit-learn
-pillow
+numpy
+python-dotenv

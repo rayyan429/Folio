@@ -1,32 +1,36 @@
 # Folio
 
-Sorts a messy folder of PDFs and slide decks into named topic folders.
+**Turn a messy downloads folder into tidy topic folders.**
+
+Drop in any PDFs: lecture slides, papers, notes, forms. Folio reads the text and figures, groups the files by topic, and names each folder. You check the result before anything is saved.
 
 **Team:** Rayyan Arshad, Nayeel Suleman · CSCE 289, Fall 2026
 
 ## The problem
 
-Most students have a downloads folder full of unsorted PDFs and slide decks that piles up faster than anyone organizes it. Filename search misses anything that wasn't named well in the first place.
+Most students have a downloads folder full of PDFs that piles up faster than anyone organizes it. Filenames like `6.3-6.4.pdf` or `Lecture_4_Feb_6.pdf` say nothing about what's inside, so search doesn't help either.
 
 ## Why GenAI
 
-Keyword search can't group documents by what they're about. A slide deck on backpropagation and a PDF on gradient descent belong together even if they share no keywords. Embeddings capture that meaning, and an LLM can look at a group of documents and write a folder name a person would actually use.
+Sorting by topic means understanding what a file is about, and the files that belong together often share few words. A deck on backpropagation and one on gradient descent belong in the same folder. So do slides on AC power and a review of complex numbers.
 
-**Input:** a folder of unsorted documents (for the demo, lecture PDFs and slide decks from this semester).
-**Output:** the same files sorted into named topic folders, e.g. `Embeddings & Retrieval`, `Prompt Engineering`, `Agents`.
+- **Embeddings** turn each file's text into a vector that captures its meaning, so files about the same topic end up close together even when the wording differs.
+- **A vision model** describes the figures on each slide. In engineering decks the circuit or graph is often the content, and plain text extraction misses it.
+- **An LLM** looks at each group and writes a specific folder name a person would actually use, like "Laplace Transforms" instead of "Math".
 
-## Approach
+None of these steps work well with keyword rules.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    PDF[/"Folder of PDFs"/]
+    PDF[/"PDFs"/]
     E["1. Extract<br/>slide text<br/><i>extract.py</i>"]
-    V["2. Vision<br/>image descriptions<br/><i>vision.py</i>"]
+    V["2. Vision<br/>figure descriptions<br/><i>vision.py</i>"]
     EM["3. Embeddings<br/>text → vectors<br/><i>embeddings.py</i>"]
     C["4. Clustering<br/>group by topic<br/><i>cluster.py</i>"]
     N["5. Naming<br/>LLM names folders<br/><i>name.py</i>"]
-    R["6. Review<br/>user approves moves<br/><i>app.py + web/</i>"]
-    P["Pipeline<br/>runs steps 1–5 for the app<br/><i>pipeline.py</i>"]
+    R["6. Review<br/>edit, approve, download<br/><i>app.py + web/</i>"]
     U[("Unsorted")]
 
     PDF --> E
@@ -35,47 +39,50 @@ flowchart LR
     V --> EM
     EM --> C --> N --> R
     E -. "unreadable files" .-> U
-    R -. "app.py calls" .-> P
-
-    classDef done fill:#2e7d32,stroke:#1b5e20,color:#ffffff
-    classDef wip fill:#f9a825,stroke:#c17900,color:#000000
-    classDef todo fill:#eceff1,stroke:#90a4ae,color:#37474f,stroke-dasharray: 4 3
-    class E,V,EM,C,N done
-    class R,P wip
 ```
 
-🟩 done · 🟨 in progress · ⬜ planned
+| Step | What it does | Module |
+|---|---|---|
+| 1 | Extract the text of each slide, skipping repeated "build" slides. Non-PDFs and broken, locked or scanned PDFs go to Unsorted | `folio/extract.py` |
+| 2 | Send the figures on each slide, with that slide's text, to Gemini for a short description. Batched, run in parallel, and cached | `folio/vision.py` |
+| 3 | Embed every slide and figure description with `all-MiniLM-L6-v2`, then average them into one vector per file | `folio/embeddings.py` |
+| 4 | Group files with agglomerative clustering (cosine distance threshold 0.35), so the number of folders isn't fixed in advance | `folio/cluster.py` |
+| 5 | Name every group in one Gemini request, using a profile of each file plus keywords that set each group apart | `folio/name.py`, `folio/keywords.py` |
+| 6 | Show live progress, then let the user rename folders, move files, and download a sorted ZIP | `app.py`, `web/` |
 
-| Step | What it does | Module | Status |
-|---|---|---|---|
-| 1 | Extract text from each PDF, one chunk per slide | `folio/extract.py` | ✅ |
-| 2 | Describe the images on each slide with a vision model (Gemini) | `folio/vision.py` | ✅ |
-| 3 | Embed each document's chunks with `all-MiniLM-L6-v2` and average them into one vector per document | `folio/embeddings.py` | ✅ |
-| 4 | Cluster documents by topic (agglomerative clustering, cosine distance threshold 0.35) | `folio/cluster.py` | ✅ |
-| 5 | Have an LLM name each cluster: one Gemini request for all clusters, so the names stay distinct. Falls back to placeholder names if the answer doesn't line up | `folio/name.py` | ✅ |
-| 6 | Propose the folders and let the user review them before files move | `app.py`, `web/` | In progress: Flask app works end to end, but still groups by a stand-in until steps 3–5 are wired into `pipeline.py` |
-| — | Connects the steps for the app: `build_document()` runs steps 1–2 on each PDF, `propose_folders()` runs steps 3–5 on all of them, and `analyze()` is the one function `app.py` calls | `folio/pipeline.py` | In progress: `propose_folders()` is still the stand-in |
+`folio/pipeline.py` connects steps 1–5 for the app. It reads files in parallel, collects the Unsorted list, and reports progress as it goes.
 
-**Results on `data/sample` (slide text only):** the two retrieval lectures have cosine similarity 0.86. Every other pair is 0.37–0.51. Running steps 1–5 end to end (`python -m folio.name`) gives:
+### Example results
+
+On 5 ECEN 214 decks with uninformative names:
 
 | Folder | Files |
 |---|---|
-| LLM Agent Workflows | `class14-agents.pdf` |
-| Image Processing | `class17-images.pdf` |
-| Retrieval Augmented Generation | `class19-retrieval.pdf`, `class20-retrieval.pdf` |
+| Linear Differential Equations | `19.pdf`, `23_1.pdf` |
+| Complex Numbers | `28.pdf` |
+| AC Power & Load Transfer | `32.pdf`, `33.pdf` |
 
-**Next:** replace the stand-in `propose_folders()` in `pipeline.py` with `embed_documents` → `cluster_documents` → `name_clusters`, so the app uses steps 3–5.
+On the CSCE 289 sample decks in `data/sample`: "Autonomous Agent Workflows" (class 14), "Fine-Grained Complexity" (class 17), and "Vector Embeddings & Retrieval" (classes 19 and 20).
+
+## Is it a website or an app?
+
+It's a web app that runs on your own computer. `python app.py` starts a small Python server, and the site opens in your browser at `localhost:5000`. It isn't hosted online yet; see [Deployment](#deployment).
 
 ## Setup
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
+.venv\Scripts\activate            # Windows (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
-setx GEMINI_API_KEY "your-key"   # free key from aistudio.google.com, then reopen the terminal
 ```
 
-Without a Gemini key, Folio still runs, but it sorts using slide text only.
+Get a free Gemini API key from [aistudio.google.com](https://aistudio.google.com). Then create a file named `.env` in the project folder containing:
+
+```
+GEMINI_API_KEY=your-key
+```
+
+`.env` is gitignored, so the key stays on your machine. Without a key, Folio still sorts by slide text, but it skips figures and uses placeholder folder names.
 
 ## Using the app
 
@@ -83,32 +90,76 @@ Without a Gemini key, Folio still runs, but it sorts using slide text only.
 python app.py
 ```
 
-Then open http://127.0.0.1:5000 in your browser.
+Then open http://127.0.0.1:5000.
 
-1. **Choose files.** Drag PDFs onto the drop zone, or click it to choose several at once. Then click **Sort these files**.
-2. **Review the proposed folders.** Click a folder's name to rename it. Use the dropdown next to a file to move it to another folder. **+ New folder** adds an empty folder. Files Folio couldn't read are listed under Unsorted.
-3. **Approve.** **Approve and download ZIP** gives you a copy of the files sorted into your folders. Nothing on your own disk is moved or changed.
-
-The first run on a new deck takes about 20 seconds while Gemini describes its figures. Decks Folio has already seen are cached and load instantly.
+1. **Add files.** Drag PDFs onto the drop zone or click it to browse, then click **Sort files**.
+2. **Watch it work.** Each file shows its slides and figures as it's read, then Folio groups them and sorts them into folders. Files seen before are marked *cached* and load instantly.
+3. **Review.** Click a folder name to rename it. Drag a file onto another folder, or use its **Move to…** menu. **New folder** adds an empty one. The tags under each name are the words that set that folder apart.
+4. **Approve.** **Approve & download ZIP** gives you a copy of your files sorted into those folders. Nothing on your disk is moved or changed.
 
 ## Running steps on their own
 
-Each step can be run by itself on the files in `data/sample/`:
-
 ```bash
-python -m folio.vision       # describe the first image in class17-images.pdf
-python -m folio.embeddings   # similarity matrix between the sample decks
-python -m folio.cluster      # which sample decks end up in the same folder
-python -m folio.name         # steps 1-5 end to end: named folders for the sample decks
+python -m folio.vision --demo    # one figure: prints the prompt, input and Gemini's output
+python -m folio.vision deck.pdf  # describe every figure in a deck
+python -m folio.embeddings       # similarity matrix between the sample decks
+python -m folio.cluster          # which sample decks end up together
+python -m folio.name             # steps 1-5 end to end on the sample decks
 ```
 
-## What could go wrong
+## Tools
 
-- The LLM invents folder names that sound good but don't match the files.
-- Topics split or merge differently from run to run.
-- Embeddings cluster by **template** rather than topic. Every CSCE 289 deck opens with the same title slide and "Questions / Comments / Concerns?", which could make all the lectures look alike regardless of subject.
-- Scale: good results on 20–30 files don't guarantee good results on thousands.
+**Models**
+- Gemini 3.5 Flash-Lite: figure descriptions and folder names
+- `all-MiniLM-L6-v2`: text embeddings; runs locally, no API needed
+
+**APIs**
+- Google Gemini API, through the `google-genai` SDK
+- Folio's own REST API (Flask): `/api/analyze`, `/api/status/<job>`, `/api/approve`
+
+**Libraries**
+- PyMuPDF: reads PDF text and images
+- sentence-transformers: runs the embedding model
+- scikit-learn: clustering and TF-IDF keywords
+- Flask: web server
+- Plain HTML, CSS and JavaScript for the front end, with no framework
+
+## Why only PDFs?
+
+PDF is the one format that nearly everything ends up in (slides, papers, scans, forms), and it holds text and images per page, so one reader (PyMuPDF) covers both steps 1 and 2. Supporting other types would only mean adding a reader for each in `extract.py` and `vision.py` (for example `python-pptx` for PowerPoint, `python-docx` for Word, OCR for photos). Everything from embeddings onward only sees text chunks and wouldn't change.
+
+## Speed
+
+New decks take a few seconds each, nearly all of it spent waiting on Gemini to describe figures. Decks seen before take under a second. What already helps:
+
+- Up to 6 figures per Gemini request, with up to 4 requests and 4 files in flight at once. That made 8 new files about 4× faster (12 s instead of 49 s).
+- Every description is cached by image hash, so repeated logos and re-uploaded decks cost nothing.
+- The embedding model (about 10 s to load) loads in the background when the server starts.
+
+What could make it faster:
+
+- **Skip figures on text-heavy slides.** When a slide already has plenty of text, its figure rarely changes the grouping. This would cut most requests.
+- **A paid Gemini tier.** The free tier's per-minute limit is what caps parallel requests at 4.
+- **A different vision model.** Flash-Lite is already Gemini's fastest. Other hosted models (Claude Haiku, OpenAI's mini models) are similar in speed. A small local model (such as Moondream or Qwen2.5-VL) needs no key or quota, but it's slower on a laptop CPU and weaker on technical diagrams. Sending fewer images helps more than switching models.
+
+## What could go wrong and limitations
+
+- **Too many or too few folders.** The clustering threshold (0.35) was tuned on a few dozen files. On 8 assorted homework files from 3 courses, every file got its own folder. Some pairs that belong together sit right on the edge: two AC power decks are 0.34 apart.
+- **Related topics stay apart.** A complex numbers review doesn't join the AC power decks that use it (test case 2), because their text is about different things.
+- **Names change between runs.** The same group might be "LLM Agents" one time and "Autonomous Agent Workflows" the next. The review screen exists for this: names are always editable.
+- **Names can be wrong.** The LLM could invent a plausible name the files don't support. It's told not to guess when a file has no readable text, but a person should still check.
+- **Handwritten and scanned files.** Scans with no text layer go to Unsorted. Diagrams drawn as vector graphics, rather than embedded images, aren't sent to the vision model.
+- **No language check.** Non-English PDFs are sorted like any other (test cases 3 and 4 fail).
+- **Shared templates.** Decks from one course share title slides and boilerplate, which can pull unrelated lectures together. Common boilerplate words are filtered from keywords but not from embeddings.
+- **Gemini limits.** On the free tier a big upload can hit the per-minute quota, and Folio pauses and retries. Without a key, figures are skipped and folders get placeholder names.
+- **Privacy.** Figures and slide titles are sent to Google's Gemini API. Text embedding runs locally.
+- **Not built for many users.** Uploads stay in `data/uploads/` until deleted, jobs are kept in memory, and the server runs in Flask's debug mode. All three need changing before it goes online.
+- **Scale.** Tested on up to about 10 files at a time. Hundreds of files would make the single naming request very long.
+
+## Deployment
+
+GitHub Pages can only host static files (HTML, CSS, JavaScript). Folio needs a Python server for PyMuPDF, the embedding model and the Gemini key, so it can't run on Pages alone. The plan is to host the server on Hugging Face Spaces (free, runs Python in Docker, keeps the key as a secret). The page can live there too, or on GitHub Pages pointing at it.
 
 ## Test cases
 
-See [`tests/READ_TESTS.md`](tests/READ_TESTS.md) for the test cases, how to run them, how results are scored, and which ones pass so far.
+See [`tests/READ_TESTS.md`](tests/READ_TESTS.md) for the test cases, how to run them, and which ones pass.
