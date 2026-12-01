@@ -99,7 +99,7 @@ def extract_images(path: Path) -> list[dict]:
     return images
 
 
-def call_gemini(contents: list, json_output: bool = False, thinking: str = None, tries: int = 5):
+def call_gemini(contents: list, json_output: bool = False, thinking: str = None, model: str = MODEL, tries: int = 5):
     config = types.GenerateContentConfig(
         thinking_config=types.ThinkingConfig(thinking_level=thinking) if thinking else THINKING,
         response_mime_type="application/json" if json_output else None,
@@ -107,7 +107,7 @@ def call_gemini(contents: list, json_output: bool = False, thinking: str = None,
     for attempt in range(tries):
         try:
             with _slots:
-                return get_client().models.generate_content(model=MODEL, contents=contents, config=config)
+                return get_client().models.generate_content(model=model, contents=contents, config=config)
         except errors.APIError as e:
             if e.code not in (429, 500, 503) or attempt == tries - 1:  # only quota and server errors are worth retrying
                 raise

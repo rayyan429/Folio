@@ -20,7 +20,7 @@ Sorting by topic means understanding what a file is about, and the files that be
 
 None of these steps work well with keyword rules.
 
-## How it works
+## Approach
 
 ```mermaid
 flowchart LR
@@ -39,34 +39,25 @@ flowchart LR
     V --> EM
     EM --> C --> N --> R
     E -. "unreadable files" .-> U
+
+    classDef done fill:#2e7d32,stroke:#1b5e20,color:#ffffff
+    classDef side fill:#eceff1,stroke:#90a4ae,color:#37474f,stroke-dasharray: 4 3
+    class E,V,EM,C,N,R done
+    class PDF,U side
 ```
 
-| Step | What it does | Module |
-|---|---|---|
-| 1 | Extract the text of each slide, skipping repeated "build" slides. Non-PDFs and broken, locked or scanned PDFs go to Unsorted | `folio/extract.py` |
-| 2 | Send the figures on each slide, with that slide's text, to Gemini for a short description. Batched, run in parallel, and cached | `folio/vision.py` |
-| 3 | Embed every slide and figure description with `all-MiniLM-L6-v2`, then average them into one vector per file | `folio/embeddings.py` |
-| 4 | Group files with agglomerative clustering (cosine distance threshold 0.35), so the number of folders isn't fixed in advance | `folio/cluster.py` |
-| 5 | Name every group in one Gemini request, using a profile of each file plus keywords that set each group apart | `folio/name.py`, `folio/keywords.py` |
-| 6 | Show live progress, then let the user rename folders, move files, and download a sorted ZIP | `app.py`, `web/` |
+🟩 done
+
+| Step | What it does | Module | Status |
+|---|---|---|---|
+| 1 | Extract the text of each slide, skipping repeated "build" slides. Non-PDFs and broken, locked or scanned PDFs go to Unsorted | `folio/extract.py` | ✅ |
+| 2 | Send the figures on each slide, with that slide's text, to Gemini for a short description. Batched, run in parallel, and cached | `folio/vision.py` | ✅ |
+| 3 | Embed every slide and figure description with `all-MiniLM-L6-v2`, then average them into one vector per file | `folio/embeddings.py` | ✅ |
+| 4 | Group files with agglomerative clustering (cosine distance threshold 0.35), so the number of folders isn't fixed in advance | `folio/cluster.py` | ✅ |
+| 5 | Name every group in one Gemini request (Gemini 3.5 Flash, falling back to Flash-Lite if it's busy), using a profile of each file plus keywords that set each group apart | `folio/name.py`, `folio/keywords.py` | ✅ |
+| 6 | Show live progress, then let the user rename folders, move files, and download a sorted ZIP | `app.py`, `web/` | ✅ |
 
 `folio/pipeline.py` connects steps 1–5 for the app. It reads files in parallel, collects the Unsorted list, and reports progress as it goes.
-
-### Example results
-
-On 5 ECEN 214 decks with uninformative names:
-
-| Folder | Files |
-|---|---|
-| Linear Differential Equations | `19.pdf`, `23_1.pdf` |
-| Complex Numbers | `28.pdf` |
-| AC Power & Load Transfer | `32.pdf`, `33.pdf` |
-
-On the CSCE 289 sample decks in `data/sample`: "Autonomous Agent Workflows" (class 14), "Fine-Grained Complexity" (class 17), and "Vector Embeddings & Retrieval" (classes 19 and 20).
-
-## Is it a website or an app?
-
-It's a web app: a Python server that does the sorting, plus a web page you use in your browser. It runs on your own computer: `python app.py` starts the server, then you open `localhost:5000`.
 
 ## Setup
 
@@ -110,7 +101,8 @@ python -m folio.name             # steps 1-5 end to end on the sample decks
 ## Tools
 
 **Models**
-- Gemini 3.5 Flash-Lite: figure descriptions and folder names
+- Gemini 3.5 Flash-Lite: figure descriptions
+- Gemini 3.5 Flash: folder names
 - `all-MiniLM-L6-v2`: text embeddings; runs locally, no API needed
 
 **APIs**

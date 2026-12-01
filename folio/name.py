@@ -19,17 +19,21 @@ A document looks like: {"file": "class19-retrieval.pdf", "chunks": ["slide text.
 import json
 import sys
 
+from google.genai import errors
+
+from folio.vision import MODEL as FALLBACK_MODEL
 from folio.vision import call_gemini
 
 PROFILE_CHARS = 2000  # max length of one document's profile, so one big deck can't crowd out the others
 LINE_CHARS = 90       # max length of one line (slide text often has no periods)
 NAME_CHARS = 40       # max length of a folder name
+NAME_MODEL = "gemini-3.5-flash"  # bigger than the vision model; naming is one request, so it barely affects speed
 
 PROMPT = """You are naming folders for someone's PDFs: lecture slides, homework, papers, forms, receipts, anything.
 Each group below becomes one folder. Name each folder after the most specific topic that covers every file in it, the way a sharp student would label it.
 
 Rules:
-- 1 to 4 words, Title Case.
+- 1 to 4 words and at most 40 characters, Title Case.
 - Be specific. Name the concept, not the field it belongs to:
     "Electrical Engineering" -> "AC Power & Phasors"
     "Machine Learning" -> "Decision Trees"
@@ -70,6 +74,8 @@ def clean_name(name: str) -> str:  # '  "Graph Theory." ' -> "Graph Theory"
     if len(name) > NAME_CHARS:  # cut at the last whole word
         cut = name[:NAME_CHARS + 1]
         name = cut.rsplit(" ", 1)[0] if " " in cut else name[:NAME_CHARS]
+        while name.split() and name.split()[-1].lower() in {"&", "and", "of", "for", "the", "with", "in", "-"}:
+            name = name.rsplit(" ", 1)[0] if " " in name else ""  # "Retrieval-Augmented Generation &" -> "Retrieval-Augmented Generation"
     return name.strip()
 
 
@@ -94,7 +100,10 @@ def name_clusters(clusters: list[list[dict]], keywords: list[list[str]] = None) 
     prompt = (PROMPT + "\n" + "\n\n".join(groups) +
               f"\n\nReturn a JSON array of exactly {len(clusters)} strings, one name per group, in order.")
 
-    response = call_gemini([prompt], json_output=True, thinking="LOW")  # one request, so a little reasoning is affordable
+    try:
+        response = call_gemini([prompt], json_output=True, thinking="LOW", model=NAME_MODEL, tries=1)
+    except errors.APIError:  # the bigger model is often overloaded on the free tier
+        response = call_gemini([prompt], json_output=True, thinking="LOW", model=FALLBACK_MODEL)
     try:
         names = json.loads(response.text)
     except (json.JSONDecodeError, TypeError):
